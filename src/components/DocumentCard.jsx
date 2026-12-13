@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { memo, useState, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatRelativeTime, extractPlainText } from "../utils/documentUtils";
 import DropdownMenu from "./DropdownMenu";
 
-export default function DocumentCard({
+function DocumentCard({
   document: doc,
   onDelete,
   onRename,
@@ -16,75 +16,95 @@ export default function DocumentCard({
   const navigate = useNavigate();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  function handleOpen() {
+  const handleOpen = useCallback(() => {
     if (isTrashView) return;
     navigate(`/documents/${doc.id}`);
-  }
+  }, [isTrashView, navigate, doc.id]);
 
-  function handleStarClick(e) {
-    e.stopPropagation();
-    if (onToggleStar) {
-      onToggleStar(doc.id, !doc.is_starred);
-    }
-  }
+  const handleStarClick = useCallback(
+    (e) => {
+      e.stopPropagation();
+      if (onToggleStar) {
+        onToggleStar(doc.id, !doc.is_starred);
+      }
+    },
+    [onToggleStar, doc.id, doc.is_starred]
+  );
 
-  function handleDirectDelete(e) {
-    e.stopPropagation();
-    if (onDelete) {
-      onDelete(doc.id, isTrashView);
-    }
-  }
+  const handleDirectDelete = useCallback(
+    (e) => {
+      e.stopPropagation();
+      if (onDelete) {
+        onDelete(doc.id, isTrashView);
+      }
+    },
+    [onDelete, doc.id, isTrashView]
+  );
 
-  const preview = extractPlainText(doc.content);
+  const preview = useMemo(() => extractPlainText(doc.content), [doc.content]);
 
-  const menuItems = isTrashView
-    ? [
-        {
-          label: "Restore Document",
-          icon: "↺",
-          onClick: () => onRestore && onRestore(doc.id),
-        },
-        {
-          label: "Delete Permanently",
-          icon: "🗑️",
-          danger: true,
-          onClick: () => onDelete && onDelete(doc.id, true),
-        },
-      ]
-    : [
-        {
-          label: "Open Editor",
-          icon: "✏️",
-          onClick: handleOpen,
-        },
-        {
-          label: doc.is_starred ? "Remove from Starred" : "Add to Starred",
-          icon: doc.is_starred ? "★" : "☆",
-          onClick: () => onToggleStar && onToggleStar(doc.id, !doc.is_starred),
-        },
-        {
-          label: "Rename",
-          icon: "🏷️",
-          onClick: () => onRename && onRename(doc),
-        },
-        {
-          label: "Duplicate",
-          icon: "📋",
-          onClick: () => onDuplicate && onDuplicate(doc.id),
-        },
-        {
-          label: "Share",
-          icon: "👥",
-          onClick: () => onShare && onShare(doc),
-        },
-        { divider: true },
-        {
-          label: "Move to Trash",
-          icon: "🗑️",
-          danger: true,
-          onClick: () => onDelete && onDelete(doc.id, false),
-        },
-      ];
+  const menuItems = useMemo(
+    () =>
+      isTrashView
+        ? [
+            {
+              label: "Restore Document",
+              icon: "↺",
+              onClick: () => onRestore && onRestore(doc.id),
+            },
+            {
+              label: "Delete Permanently",
+              icon: "🗑️",
+              danger: true,
+              onClick: () => onDelete && onDelete(doc.id, true),
+            },
+          ]
+        : [
+            {
+              label: "Open Editor",
+              icon: "✏️",
+              onClick: handleOpen,
+            },
+            {
+              label: doc.is_starred ? "Remove from Starred" : "Add to Starred",
+              icon: doc.is_starred ? "★" : "☆",
+              onClick: () => onToggleStar && onToggleStar(doc.id, !doc.is_starred),
+            },
+            {
+              label: "Rename",
+              icon: "🏷️",
+              onClick: () => onRename && onRename(doc),
+            },
+            {
+              label: "Duplicate",
+              icon: "📋",
+              onClick: () => onDuplicate && onDuplicate(doc.id),
+            },
+            {
+              label: "Share",
+              icon: "👥",
+              onClick: () => onShare && onShare(doc),
+            },
+            { divider: true },
+            {
+              label: "Move to Trash",
+              icon: "🗑️",
+              danger: true,
+              onClick: () => onDelete && onDelete(doc.id, false),
+            },
+          ],
+    [
+      isTrashView,
+      doc,
+      handleOpen,
+      onRestore,
+      onDelete,
+      onToggleStar,
+      onRename,
+      onDuplicate,
+      onShare,
+    ]
+  );
 
   return (
     <div
@@ -94,7 +114,10 @@ export default function DocumentCard({
       aria-label={`${isTrashView ? "Trashed document" : "Open"} ${doc.title || "Untitled document"}`}
       onClick={handleOpen}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !isTrashView) handleOpen();
+        if ((e.key === "Enter" || e.key === " ") && !isTrashView) {
+          e.preventDefault();
+          handleOpen();
+        }
       }}
     >
       {/* Document preview header */}
@@ -194,3 +217,5 @@ export default function DocumentCard({
     </div>
   );
 }
+
+export default memo(DocumentCard);

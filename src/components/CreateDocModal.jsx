@@ -76,7 +76,12 @@ export default function CreateDocModal({
                 onClick={() => handleSelectTemplate(tpl)}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => e.key === "Enter" && handleSelectTemplate(tpl)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleSelectTemplate(tpl);
+                  }
+                }}
               >
                 <div className="template-picker-icon">{tpl.icon}</div>
                 <div className="template-picker-name">{tpl.name}</div>

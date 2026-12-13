@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { api } from "../services/api";
 import { useAuth } from "./useAuth";
 import { useDebounce } from "./useDebounce";
@@ -12,7 +12,11 @@ export function useDocuments({ view = "all" } = {}) {
   const { user } = useAuth();
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState(null);
+
+  const requestSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
 
   // Search & Debounce
   const [searchTerm, setSearchTerm] = useState("");
@@ -26,12 +30,14 @@ export function useDocuments({ view = "all" } = {}) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
 
-  // Asynchronous data loading with cancel guard (avoids synchronous setState in effect)
+  // Asynchronous data loading with cancel and sequence guard
   useEffect(() => {
     let ignore = false;
+    const seq = ++requestSeqRef.current;
 
     async function loadDocuments() {
       if (!user) return;
+      inFlightRef.current = true;
       try {
         const data = await api.documents.list({
           currentUser: user,
@@ -40,17 +46,20 @@ export function useDocuments({ view = "all" } = {}) {
           sortBy,
           sortOrder,
         });
-        if (!ignore) {
+        if (!ignore && seq === requestSeqRef.current) {
           setDocuments(data);
           setError(null);
         }
       } catch (err) {
-        if (!ignore) {
+        if (!ignore && seq === requestSeqRef.current) {
           console.error("Failed to load documents:", err);
           setError(err?.message || "Could not load documents.");
         }
       } finally {
-        if (!ignore) {
+        if (seq === requestSeqRef.current) {
+          inFlightRef.current = false;
+        }
+        if (!ignore && seq === requestSeqRef.current) {
           setLoading(false);
         }
       }
@@ -64,7 +73,10 @@ export function useDocuments({ view = "all" } = {}) {
   }, [user, view, debouncedSearch, sortBy, sortOrder]);
 
   const refetch = useCallback(async () => {
-    if (!user) return;
+    if (!user || inFlightRef.current) return;
+    const seq = ++requestSeqRef.current;
+    inFlightRef.current = true;
+    setRetrying(true);
     setLoading(true);
     setError(null);
     try {
@@ -75,12 +87,20 @@ export function useDocuments({ view = "all" } = {}) {
         sortBy,
         sortOrder,
       });
-      setDocuments(data);
+      if (seq === requestSeqRef.current) {
+        setDocuments(data);
+      }
     } catch (err) {
-      console.error("Failed to refetch documents:", err);
-      setError(err?.message || "Could not load documents.");
+      if (seq === requestSeqRef.current) {
+        console.error("Failed to refetch documents:", err);
+        setError(err?.message || "Could not load documents. Please try again.");
+      }
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        inFlightRef.current = false;
+        setRetrying(false);
+        setLoading(false);
+      }
     }
   }, [user, view, debouncedSearch, sortBy, sortOrder]);
 
@@ -179,26 +199,35 @@ export function useDocuments({ view = "all" } = {}) {
     setCurrentPage(1);
   }, []);
 
-  // Pagination calculation
+  const handlePageSizeChange = useCallback((size) => {
+    setPageSize(size);
+    setCurrentPage(1);
+  }, []);
+
+  // Pagination calculation (clamp page so switching views or deleting items never strands on an empty page)
   const totalItems = documents.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
   const paginatedDocuments = useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
+    const startIndex = (safeCurrentPage - 1) * pageSize;
     return documents.slice(startIndex, startIndex + pageSize);
-  }, [documents, currentPage, pageSize]);
+  }, [documents, safeCurrentPage, pageSize]);
 
   return {
     documents: paginatedDocuments,
     allDocuments: documents,
     totalItems,
     totalPages,
-    currentPage,
+    currentPage: safeCurrentPage,
     setCurrentPage,
     pageSize,
-    setPageSize,
+    setPageSize: handlePageSizeChange,
     loading,
+    retrying,
     error,
     searchTerm,
+    debouncedSearch,
+    hasActiveSearch: Boolean(debouncedSearch.trim()),
     setSearchTerm: handleSearchChange,
     sortBy,
     setSortBy,

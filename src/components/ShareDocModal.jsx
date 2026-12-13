@@ -14,6 +14,7 @@ export default function ShareDocModal({ isOpen, onClose, document: doc }) {
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     if (!isOpen || !doc?.id) return;
@@ -21,11 +22,13 @@ export default function ShareDocModal({ isOpen, onClose, document: doc }) {
 
     async function loadShares() {
       setLoading(true);
+      setLoadError("");
       try {
         const list = await api.shares.list(doc.id, user);
         if (mounted) setShares(list);
       } catch (err) {
         console.error("Failed to load shares:", err);
+        if (mounted) setLoadError(err?.message || "Could not load collaborators.");
       } finally {
         if (mounted) setLoading(false);
       }
@@ -36,6 +39,20 @@ export default function ShareDocModal({ isOpen, onClose, document: doc }) {
       mounted = false;
     };
   }, [isOpen, doc?.id, user]);
+
+  async function handleRetryShares() {
+    if (!doc?.id || loading) return;
+    setLoading(true);
+    setLoadError("");
+    try {
+      const list = await api.shares.list(doc.id, user);
+      setShares(list);
+    } catch (err) {
+      setLoadError(err?.message || "Could not load collaborators.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleAddShare(e) {
     e.preventDefault();
@@ -69,12 +86,12 @@ export default function ShareDocModal({ isOpen, onClose, document: doc }) {
 
   async function handleRemoveShare(shareEmail) {
     try {
-      await api.shares.remove(doc.id, shareEmail);
+      await api.shares.remove(doc.id, shareEmail, user);
       setShares((prev) => prev.filter((s) => s.shared_with_email !== shareEmail));
       addToast(`Removed access for ${shareEmail}`, "info");
     } catch (err) {
       console.error(err);
-      addToast("Could not remove collaborator", "error");
+      addToast(err?.message || "Could not remove collaborator", "error");
     }
   }
 
@@ -152,7 +169,14 @@ export default function ShareDocModal({ isOpen, onClose, document: doc }) {
           </div>
 
           {/* Invited collaborators */}
-          {loading ? (
+          {loadError ? (
+            <div className="error-banner" role="alert" style={{ marginTop: "8px" }}>
+              <span>⚠ {loadError}</span>
+              <button type="button" className="btn-ghost" onClick={handleRetryShares} disabled={loading}>
+                {loading ? "Retrying..." : "Retry"}
+              </button>
+            </div>
+          ) : loading ? (
             <p style={{ fontSize: "13px", color: "var(--ink-soft)", padding: "10px" }}>
               Loading collaborators...
             </p>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
@@ -16,6 +16,10 @@ export default function Register() {
   const { addToast } = useToast();
   const navigate = useNavigate();
   const modeInfo = api.getMode();
+
+  useEffect(() => {
+    clearError();
+  }, [clearError]);
 
   function validate() {
     const newErrors = {};
@@ -35,7 +39,9 @@ export default function Register() {
       newErrors.password = "Password must be at least 6 characters.";
     }
 
-    if (password !== confirmPassword) {
+    if (!confirmPassword) {
+      newErrors.confirmPassword = "Please confirm your password.";
+    } else if (password !== confirmPassword) {
       newErrors.confirmPassword = "Passwords do not match.";
     }
 
@@ -51,21 +57,23 @@ export default function Register() {
     if (Object.keys(validationErrors).length > 0) return;
 
     setSubmitting(true);
-    const result = await register(email.trim(), password, name.trim());
-    setSubmitting(false);
-
-    if (result.success) {
-      if (result.requiresEmailConfirmation) {
-        addToast(
-          "Registration successful! Please check your email inbox to confirm your account.",
-          "info",
-          7000
-        );
-        navigate("/login");
-      } else {
-        addToast(`Account created! Welcome to Google Docs Lite, ${name.trim()}!`, "success");
-        navigate("/dashboard", { replace: true });
+    try {
+      const result = await register(email.trim(), password, name.trim());
+      if (result.success) {
+        if (result.requiresEmailConfirmation) {
+          addToast(
+            "Registration successful! Please check your email inbox to confirm your account.",
+            "info",
+            7000
+          );
+          navigate("/login");
+        } else {
+          addToast(`Account created! Welcome to Google Docs Lite, ${name.trim()}!`, "success");
+          navigate("/dashboard", { replace: true });
+        }
       }
+    } finally {
+      setSubmitting(false);
     }
   }
 

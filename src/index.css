@@ -206,7 +206,8 @@ img {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-a:focus-visible {
+a:focus-visible,
+[role="button"]:focus-visible {
   outline: 2px solid var(--teal);
   outline-offset: 3px;
 }
@@ -614,10 +615,10 @@ a:focus-visible {
   background: #0f9d58;
 }
 
-.status-local .status-indicator-dot,
+/* .status-local .status-indicator-dot,
 .status-dot.local {
   background: #e37400;
-}
+} */
 
 /* =========================================================
    DASHBOARD NAVBAR
@@ -714,6 +715,10 @@ a:focus-visible {
   cursor: pointer;
   padding: 4px;
   border-radius: 9px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
   transition: background 0.15s ease;
 }
 
@@ -931,7 +936,7 @@ a:focus-visible {
   line-height: 1.55;
   color: var(--ink-soft);
   display: -webkit-box;
-  -webkit-line-clamp: 5;
+  
   -webkit-box-orient: vertical;
   overflow: hidden;
 }

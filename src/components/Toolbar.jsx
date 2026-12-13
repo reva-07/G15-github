@@ -1,9 +1,9 @@
-import { useState, useRef } from "react";
+import { memo, useState, useRef } from "react";
 import Modal from "./Modal";
 import InputField from "./InputField";
 import { normalizeUrl } from "../utils/documentUtils";
 
-export default function Toolbar({ editorRef, onContentChange }) {
+function Toolbar({ editorRef, onContentChange }) {
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
   const [isEditingExisting, setIsEditingExisting] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
@@ -317,3 +317,5 @@ export default function Toolbar({ editorRef, onContentChange }) {
     </>
   );
 }
+
+export default memo(Toolbar);

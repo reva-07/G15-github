@@ -1,4 +1,4 @@
-import { useReducer, useEffect } from "react";
+import { useReducer, useEffect, useCallback, useMemo } from "react";
 import { AuthContext } from "./AuthContext";
 import { api } from "../services/api";
 import { supabase, isConfigured } from "../services/supabase";
@@ -74,7 +74,7 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  async function login(email, password) {
+  const login = useCallback(async (email, password) => {
     dispatch({ type: "SET_LOADING", payload: true });
     try {
       const { user } = await api.auth.login({ email, password });
@@ -85,9 +85,9 @@ export function AuthProvider({ children }) {
       dispatch({ type: "SET_ERROR", payload: message });
       return { success: false, error: message };
     }
-  }
+  }, []);
 
-  async function register(email, password, name) {
+  const register = useCallback(async (email, password, name) => {
     dispatch({ type: "SET_LOADING", payload: true });
     try {
       const result = await api.auth.register({ email, password, name });
@@ -102,9 +102,9 @@ export function AuthProvider({ children }) {
       dispatch({ type: "SET_ERROR", payload: message });
       return { success: false, error: message };
     }
-  }
+  }, []);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     dispatch({ type: "SET_LOADING", payload: true });
     try {
       await api.auth.logout();
@@ -113,21 +113,24 @@ export function AuthProvider({ children }) {
     } finally {
       dispatch({ type: "LOGOUT" });
     }
-  }
+  }, []);
 
-  function clearError() {
+  const clearError = useCallback(() => {
     dispatch({ type: "SET_ERROR", payload: null });
-  }
+  }, []);
 
-  const value = {
-    user: state.user,
-    loading: state.loading,
-    error: state.error,
-    login,
-    register,
-    logout,
-    clearError,
-  };
+  const value = useMemo(
+    () => ({
+      user: state.user,
+      loading: state.loading,
+      error: state.error,
+      login,
+      register,
+      logout,
+      clearError,
+    }),
+    [state.user, state.loading, state.error, login, register, logout, clearError]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

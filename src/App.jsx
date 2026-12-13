@@ -1,19 +1,24 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import AuthProvider from "./context/AuthProvider";
 import ThemeProvider from "./context/ThemeProvider";
 import ToastProvider from "./context/ToastProvider";
 import ProtectedRoute from "./components/ProtectedRoute";
+import PageLoader from "./components/PageLoader";
+import AppLayout from "./layouts/AppLayout";
 
-// Pages
+// Eagerly loaded auth entry pages
 import Login from "./pages/Login";
 import Register from "./pages/Register";
-import Dashboard from "./pages/Dashboard";
-import MyDocuments from "./pages/MyDocuments";
-import SharedWithMe from "./pages/SharedWithMe";
-import Trash from "./pages/Trash";
-import Settings from "./pages/Settings";
-import Editor from "./pages/Editor";
-import NotFound from "./pages/NotFound";
+
+// Lazy-loaded application & secondary pages (route-based code splitting)
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const MyDocuments = lazy(() => import("./pages/MyDocuments"));
+const SharedWithMe = lazy(() => import("./pages/SharedWithMe"));
+const Trash = lazy(() => import("./pages/Trash"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Editor = lazy(() => import("./pages/Editor"));
+const NotFound = lazy(() => import("./pages/NotFound"));
 
 function App() {
   return (
@@ -21,77 +26,35 @@ function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
-            <Routes>
-              {/* Default redirect to dashboard */}
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Suspense fallback={<PageLoader />}>
+              <Routes>
+                {/* Default redirect to dashboard */}
+                <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
-              {/* Public Authentication Routes */}
-              <Route path="/login" element={<Login />} />
-              <Route path="/register" element={<Register />} />
+                {/* Public Authentication Routes */}
+                <Route path="/login" element={<Login />} />
+                <Route path="/register" element={<Register />} />
 
-              {/* Protected Application Routes */}
-              <Route
-                path="/dashboard"
-                element={
-                  <ProtectedRoute>
-                    <Dashboard />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/my-documents"
-                element={
-                  <ProtectedRoute>
-                    <MyDocuments />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/shared"
-                element={
-                  <ProtectedRoute>
-                    <SharedWithMe />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/trash"
-                element={
-                  <ProtectedRoute>
-                    <Trash />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  <ProtectedRoute>
-                    <Settings />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected Application Routes */}
+                <Route element={<ProtectedRoute />}>
+                  {/* Shared Workspace Layout (Sidebar + Navbar + Outlet) */}
+                  <Route element={<AppLayout />}>
+                    <Route path="/dashboard" element={<Dashboard />} />
+                    <Route path="/my-documents" element={<MyDocuments />} />
+                    <Route path="/shared" element={<SharedWithMe />} />
+                    <Route path="/trash" element={<Trash />} />
+                    <Route path="/settings" element={<Settings />} />
+                  </Route>
 
-              {/* Document Editor Routes (supporting both /documents/:id and /document/:id) */}
-              <Route
-                path="/documents/:id"
-                element={
-                  <ProtectedRoute>
-                    <Editor />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/document/:id"
-                element={
-                  <ProtectedRoute>
-                    <Editor />
-                  </ProtectedRoute>
-                }
-              />
+                  {/* Document Editor Routes (supporting both /documents/:id and /document/:id) */}
+                  <Route path="/documents/:id" element={<Editor />} />
+                  <Route path="/document/:id" element={<Editor />} />
+                </Route>
 
-              {/* 404 Not Found Catch-All */}
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+                {/* 404 Not Found Catch-All */}
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>

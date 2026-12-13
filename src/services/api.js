@@ -150,6 +150,103 @@ function saveLocalDocs(docs) {
   setItem("documents", docs); // Backward compatibility with legacy code
 }
 
+function saveLocalDocsStrict(docs) {
+  try {
+    localStorage.setItem(STORAGE_KEY_DOCS, JSON.stringify(docs));
+    localStorage.setItem("documents", JSON.stringify(docs));
+  } catch (error) {
+    console.error("Failed to persist documents to localStorage:", error);
+    throw new Error("Could not save changes to local browser storage.", { cause: error });
+  }
+}
+
+const ALLOWED_SORT_FIELDS = new Set(["updated_at", "created_at", "title"]);
+const ALLOWED_DOC_UPDATE_FIELDS = new Set(["title", "content", "is_starred", "is_trashed"]);
+
+function normalizeApiError(error, fallbackMessage = "An unexpected error occurred. Please try again.") {
+  if (!error) return new Error(fallbackMessage);
+
+  const rawMessage = String(error.message || "");
+  const code = String(error.code || "");
+  const status = Number(error.status || 0);
+  const lower = rawMessage.toLowerCase();
+
+  if (
+    error.name === "TypeError" ||
+    lower.includes("failed to fetch") ||
+    lower.includes("networkerror") ||
+    lower.includes("network request failed") ||
+    lower.includes("load failed")
+  ) {
+    return new Error("Network connection failed. Please check your internet connection and try again.");
+  }
+
+  if (
+    status === 401 ||
+    lower.includes("unauthorized") ||
+    lower.includes("not authenticated") ||
+    lower.includes("jwt") ||
+    lower.includes("invalid login credentials")
+  ) {
+    if (lower.includes("invalid login credentials")) {
+      return new Error("Invalid email or password. Please check your credentials and try again.");
+    }
+    return new Error("Your session is invalid or has expired. Please log in again.");
+  }
+
+  if (
+    status === 403 ||
+    code === "42501" ||
+    lower.includes("row-level security") ||
+    lower.includes("permission denied") ||
+    lower.includes("access denied")
+  ) {
+    return new Error("You do not have permission to perform this action.");
+  }
+
+  if (code === "PGRST116" || status === 404 || lower.includes("not found")) {
+    return new Error("The requested document could not be found or you do not have access.");
+  }
+
+  if (code === "23505" || lower.includes("already exists") || lower.includes("duplicate key")) {
+    return new Error(rawMessage.includes("email") ? rawMessage : "This record already exists.");
+  }
+
+  if (rawMessage && !lower.includes("postgres") && !lower.includes("schema") && !lower.includes("sql")) {
+    return new Error(rawMessage);
+  }
+
+  return new Error(fallbackMessage);
+}
+
+function isDocumentOwner(doc, currentUser) {
+  if (!doc || !currentUser?.id) return false;
+  return !doc.owner_id || String(doc.owner_id) === String(currentUser.id);
+}
+
+function getUserShareRecord(doc, currentUser, shares) {
+  if (!doc || !currentUser?.email) return null;
+  const emailLower = currentUser.email.toLowerCase();
+  return (
+    shares.find(
+      (s) =>
+        String(s.document_id) === String(doc.id) &&
+        String(s.shared_with_email || "").toLowerCase() === emailLower
+    ) || null
+  );
+}
+
+function canReadLocalDocument(doc, currentUser, shares) {
+  if (isDocumentOwner(doc, currentUser)) return true;
+  return Boolean(getUserShareRecord(doc, currentUser, shares));
+}
+
+function canEditLocalDocument(doc, currentUser, shares) {
+  if (isDocumentOwner(doc, currentUser)) return true;
+  const share = getUserShareRecord(doc, currentUser, shares);
+  return share?.role === "editor";
+}
+
 function getLocalShares() {
   const existing = getItem(STORAGE_KEY_SHARES, null);
   if (!existing || !Array.isArray(existing) || existing.length === 0) {
@@ -192,7 +289,7 @@ export const api = {
       mode: isConfigured ? "supabase" : "local_database",
       status: isConfigured
         ? "Connected to Supabase PostgreSQL Cloud"
-        : "Running Local Isolated Database (Supabase not configured in .env)",
+        : "Local Database Mode (localStorage fallback)",
     };
   },
 
@@ -202,17 +299,21 @@ export const api = {
   auth: {
     async getSession() {
       if (isConfigured) {
-        const { data, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        if (!data?.session?.user) return { user: null };
-        const user = data.session.user;
-        return {
-          user: {
-            id: user.id,
-            email: user.email,
-            name: user.user_metadata?.name || user.email.split("@")[0],
-          },
-        };
+        try {
+          const { data, error } = await supabase.auth.getSession();
+          if (error) throw error;
+          if (!data?.session?.user) return { user: null };
+          const user = data.session.user;
+          return {
+            user: {
+              id: user.id,
+              email: user.email,
+              name: user.user_metadata?.name || user.email.split("@")[0],
+            },
+          };
+        } catch (err) {
+          throw normalizeApiError(err, "Could not verify your session.");
+        }
       }
 
       await delay(20);
@@ -247,25 +348,29 @@ export const api = {
 
     async register({ email, password, name }) {
       if (isConfigured) {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { name },
-          },
-        });
-        if (error) throw error;
-        const user = data?.user;
-        return {
-          user: user
-            ? {
-                id: user.id,
-                email: user.email,
-                name: user.user_metadata?.name || name,
-              }
-            : null,
-          requiresEmailConfirmation: !data?.session,
-        };
+        try {
+          const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+              data: { name },
+            },
+          });
+          if (error) throw error;
+          const user = data?.user;
+          return {
+            user: user
+              ? {
+                  id: user.id,
+                  email: user.email,
+                  name: user.user_metadata?.name || name,
+                }
+              : null,
+            requiresEmailConfirmation: !data?.session,
+          };
+        } catch (err) {
+          throw normalizeApiError(err, "Registration failed. Please try again.");
+        }
       }
 
       await delay(100);
@@ -292,19 +397,23 @@ export const api = {
 
     async login({ email, password }) {
       if (isConfigured) {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
-        if (error) throw error;
-        const user = data?.user;
-        return {
-          user: {
-            id: user.id,
-            email: user.email,
-            name: user.user_metadata?.name || user.email.split("@")[0],
-          },
-        };
+        try {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email,
+            password,
+          });
+          if (error) throw error;
+          const user = data?.user;
+          return {
+            user: {
+              id: user.id,
+              email: user.email,
+              name: user.user_metadata?.name || user.email.split("@")[0],
+            },
+          };
+        } catch (err) {
+          throw normalizeApiError(err, "Failed to log in. Please try again.");
+        }
       }
 
       await delay(100);
@@ -339,9 +448,13 @@ export const api = {
 
     async logout() {
       if (isConfigured) {
-        const { error } = await supabase.auth.signOut();
-        if (error) throw error;
-        return true;
+        try {
+          const { error } = await supabase.auth.signOut();
+          if (error) throw error;
+          return true;
+        } catch (err) {
+          throw normalizeApiError(err, "Could not log out cleanly.");
+        }
       }
 
       await delay(20);
@@ -356,66 +469,67 @@ export const api = {
   // ----------------------------------------------------------------------------
   documents: {
     async list({ currentUser, view = "all", search = "", sortBy = "updated_at", sortOrder = "desc" }) {
+      const safeSortBy = ALLOWED_SORT_FIELDS.has(sortBy) ? sortBy : "updated_at";
+      const safeSortOrder = sortOrder === "asc" ? "asc" : "desc";
+
       if (isConfigured) {
-        if (!currentUser?.id) throw new Error("Unauthorized: You must be logged in.");
-        let query = supabase
-          .from("documents")
-          .select("id, owner_id, title, content, is_starred, is_trashed, created_at, updated_at");
+        if (!currentUser?.id) {
+          throw normalizeApiError({ status: 401, message: "Unauthorized" });
+        }
+        try {
+          let query = supabase
+            .from("documents")
+            .select("id, owner_id, title, content, is_starred, is_trashed, created_at, updated_at");
 
-        if (view === "trash") {
-          query = query.eq("is_trashed", true);
-        } else {
-          query = query.eq("is_trashed", false);
-          if (view === "starred") {
-            query = query.eq("is_starred", true);
-          } else if (view === "owned") {
-            query = query.eq("owner_id", currentUser.id);
+          if (view === "trash") {
+            query = query.eq("is_trashed", true);
+          } else {
+            query = query.eq("is_trashed", false);
+            if (view === "starred") {
+              query = query.eq("is_starred", true);
+            } else if (view === "owned") {
+              query = query.eq("owner_id", currentUser.id);
+            } else if (view === "shared") {
+              query = query.neq("owner_id", currentUser.id);
+            }
           }
+
+          if (search.trim()) {
+            query = query.ilike("title", `%${search.trim()}%`);
+          }
+
+          query = query.order(safeSortBy, { ascending: safeSortOrder === "asc" });
+
+          const { data, error } = await query;
+          if (error) throw error;
+          return data || [];
+        } catch (err) {
+          throw normalizeApiError(err, "Could not load documents from server.");
         }
-
-        if (search.trim()) {
-          query = query.ilike("title", `%${search.trim()}%`);
-        }
-
-        query = query.order(sortBy, { ascending: sortOrder === "asc" });
-
-        const { data, error } = await query;
-        if (error) throw error;
-        return data || [];
       }
 
       await delay(30);
+      if (!currentUser?.id) {
+        throw normalizeApiError({ status: 401, message: "Unauthorized" });
+      }
+
       const docs = getLocalDocs();
       const shares = getLocalShares();
 
       // In local mode, accessible if no owner_id, or owner matches, or shared with user
-      const userAccessible = docs.filter((doc) => {
-        if (!doc.owner_id) return true;
-        if (!currentUser?.id) return true;
-        const isOwner = String(doc.owner_id) === String(currentUser.id);
-        const isShared = currentUser?.email && shares.some(
-          (s) =>
-            String(s.document_id) === String(doc.id) &&
-            s.shared_with_email.toLowerCase() === currentUser.email.toLowerCase()
-        );
-        return isOwner || isShared;
-      });
+      const userAccessible = docs.filter((doc) => canReadLocalDocument(doc, currentUser, shares));
 
       // Filter by view
       let filtered = userAccessible.filter((doc) => {
         if (view === "trash") return Boolean(doc.is_trashed);
         if (doc.is_trashed) return false;
         if (view === "starred") return Boolean(doc.is_starred);
-        if (view === "owned") return !doc.owner_id || String(doc.owner_id) === String(currentUser?.id);
+        if (view === "owned") return isDocumentOwner(doc, currentUser);
         if (view === "shared") {
           return (
             doc.owner_id &&
-            String(doc.owner_id) !== String(currentUser?.id) &&
-            shares.some(
-              (s) =>
-                String(s.document_id) === String(doc.id) &&
-                s.shared_with_email.toLowerCase() === currentUser?.email?.toLowerCase()
-            )
+            String(doc.owner_id) !== String(currentUser.id) &&
+            Boolean(getUserShareRecord(doc, currentUser, shares))
           );
         }
         return true;
@@ -433,14 +547,14 @@ export const api = {
 
       // Sort
       filtered.sort((a, b) => {
-        let valA = a[sortBy] || a.updatedAt || "";
-        let valB = b[sortBy] || b.updatedAt || "";
-        if (sortBy === "title") {
-          return sortOrder === "asc"
+        const valA = a[safeSortBy] || a.updatedAt || "";
+        const valB = b[safeSortBy] || b.updatedAt || "";
+        if (safeSortBy === "title") {
+          return safeSortOrder === "asc"
             ? String(valA).localeCompare(String(valB))
             : String(valB).localeCompare(String(valA));
         }
-        return sortOrder === "asc"
+        return safeSortOrder === "asc"
           ? new Date(valA) - new Date(valB)
           : new Date(valB) - new Date(valA);
       });
@@ -449,46 +563,65 @@ export const api = {
     },
 
     async getById(id, currentUser) {
+      if (!id) throw new Error("Document ID is required.");
+      if (!currentUser?.id) {
+        throw normalizeApiError({ status: 401, message: "Unauthorized" });
+      }
+
       if (isConfigured) {
-        if (!currentUser?.id) throw new Error("Unauthorized");
-        const { data, error } = await supabase
-          .from("documents")
-          .select("*")
-          .eq("id", id)
-          .single();
-        if (error) throw error;
-        return data;
+        try {
+          const { data, error } = await supabase
+            .from("documents")
+            .select("*")
+            .eq("id", id)
+            .single();
+          if (error) throw error;
+          return data;
+        } catch (err) {
+          throw normalizeApiError(err, "Could not open this document.");
+        }
       }
 
       await delay(20);
       const docs = getLocalDocs();
+      const shares = getLocalShares();
       const doc = docs.find((d) => String(d.id) === String(id));
-      if (!doc) throw new Error("Document not found");
+      if (!doc) throw new Error("The requested document could not be found.");
+      if (!canReadLocalDocument(doc, currentUser, shares)) {
+        throw new Error("You do not have permission to view this document.");
+      }
 
       return doc;
     },
 
     async create({ currentUser, title = "Untitled document", content = "<p>Start writing...</p>" }) {
-      const ownerId = currentUser?.id || "u_demo_1";
+      if (!currentUser?.id) {
+        throw normalizeApiError({ status: 401, message: "Unauthorized" });
+      }
+
+      const now = new Date().toISOString();
       const newDoc = {
-        title,
+        title: String(title || "Untitled document").trim() || "Untitled document",
         content,
-        owner_id: ownerId,
+        owner_id: currentUser.id,
         is_starred: false,
         is_trashed: false,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: now,
+        updated_at: now,
       };
 
       if (isConfigured) {
-        if (!currentUser?.id) throw new Error("Unauthorized");
-        const { data, error } = await supabase
-          .from("documents")
-          .insert([newDoc])
-          .select()
-          .single();
-        if (error) throw error;
-        return data;
+        try {
+          const { data, error } = await supabase
+            .from("documents")
+            .insert([newDoc])
+            .select()
+            .single();
+          if (error) throw error;
+          return data;
+        } catch (err) {
+          throw normalizeApiError(err, "Failed to create document.");
+        }
       }
 
       await delay(30);
@@ -498,35 +631,55 @@ export const api = {
         id: "doc_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       };
       docs.unshift(created);
-      saveLocalDocs(docs);
+      saveLocalDocsStrict(docs);
       return created;
     },
 
     async update(id, updates, currentUser) {
+      if (!id) throw new Error("Document ID is required.");
+      if (!currentUser?.id) {
+        throw normalizeApiError({ status: 401, message: "Unauthorized" });
+      }
+
+      const sanitizedUpdates = {};
+      for (const [key, value] of Object.entries(updates || {})) {
+        if (ALLOWED_DOC_UPDATE_FIELDS.has(key)) {
+          sanitizedUpdates[key] = value;
+        }
+      }
+
       const updatePayload = {
-        ...updates,
+        ...sanitizedUpdates,
         updated_at: new Date().toISOString(),
       };
 
       if (isConfigured) {
-        if (!currentUser?.id) throw new Error("Unauthorized");
-        const { data, error } = await supabase
-          .from("documents")
-          .update(updatePayload)
-          .eq("id", id)
-          .select()
-          .single();
-        if (error) throw error;
-        return data;
+        try {
+          const { data, error } = await supabase
+            .from("documents")
+            .update(updatePayload)
+            .eq("id", id)
+            .select()
+            .single();
+          if (error) throw error;
+          return data;
+        } catch (err) {
+          throw normalizeApiError(err, "Failed to save document changes.");
+        }
       }
 
       await delay(30);
       const docs = getLocalDocs();
+      const shares = getLocalShares();
       const index = docs.findIndex((d) => String(d.id) === String(id));
-      if (index === -1) throw new Error("Document not found");
+      if (index === -1) throw new Error("The requested document could not be found.");
+
+      if (!canEditLocalDocument(docs[index], currentUser, shares)) {
+        throw new Error("You do not have permission to edit this document.");
+      }
 
       docs[index] = { ...docs[index], ...updatePayload };
-      saveLocalDocs(docs);
+      saveLocalDocsStrict(docs);
       return docs[index];
     },
 
@@ -540,29 +693,47 @@ export const api = {
     },
 
     async toggleTrash(id, is_trashed, currentUser) {
-      return this.update(id, { is_trashed }, currentUser);
+      return this.update(id, { is_trashed: Boolean(is_trashed) }, currentUser);
     },
 
     async toggleStar(id, is_starred, currentUser) {
-      return this.update(id, { is_starred }, currentUser);
+      return this.update(id, { is_starred: Boolean(is_starred) }, currentUser);
     },
 
     async deletePermanently(id, currentUser) {
+      if (!id) throw new Error("Document ID is required.");
+      if (!currentUser?.id) {
+        throw normalizeApiError({ status: 401, message: "Unauthorized" });
+      }
+
       if (isConfigured) {
-        if (!currentUser?.id) throw new Error("Unauthorized");
-        const { error } = await supabase
-          .from("documents")
-          .delete()
-          .eq("id", id)
-          .eq("owner_id", currentUser.id);
-        if (error) throw error;
-        return true;
+        try {
+          const { data, error } = await supabase
+            .from("documents")
+            .delete()
+            .eq("id", id)
+            .eq("owner_id", currentUser.id)
+            .select("id");
+          if (error) throw error;
+          if (!data || data.length === 0) {
+            throw new Error("Document not found or only the owner can delete it permanently.");
+          }
+          return true;
+        } catch (err) {
+          throw normalizeApiError(err, "Failed to permanently delete document.");
+        }
       }
 
       await delay(30);
       const docs = getLocalDocs();
+      const target = docs.find((d) => String(d.id) === String(id));
+      if (!target) throw new Error("The requested document could not be found.");
+      if (!isDocumentOwner(target, currentUser)) {
+        throw new Error("Only the document owner can permanently delete this document.");
+      }
+
       const filtered = docs.filter((d) => String(d.id) !== String(id));
-      saveLocalDocs(filtered);
+      saveLocalDocsStrict(filtered);
       return true;
     },
   },
@@ -571,14 +742,21 @@ export const api = {
   // SHARING & COLLABORATION PERMISSIONS
   // ----------------------------------------------------------------------------
   shares: {
-    async list(documentId) {
+    async list(documentId, currentUser) {
       if (isConfigured) {
-        const { data, error } = await supabase
-          .from("document_shares")
-          .select("*")
-          .eq("document_id", documentId);
-        if (error) throw error;
-        return data || [];
+        if (!currentUser?.id) {
+          throw normalizeApiError({ status: 401, message: "Unauthorized" });
+        }
+        try {
+          const { data, error } = await supabase
+            .from("document_shares")
+            .select("*")
+            .eq("document_id", documentId);
+          if (error) throw error;
+          return data || [];
+        } catch (err) {
+          throw normalizeApiError(err, "Could not load collaborators.");
+        }
       }
 
       await delay(20);
@@ -586,15 +764,28 @@ export const api = {
       return shares.filter((s) => String(s.document_id) === String(documentId));
     },
 
-    async add(documentId, email, role = "viewer") {
+    async add(documentId, email, role = "viewer", currentUser) {
+      const normalizedEmail = String(email || "").trim().toLowerCase();
+      if (!normalizedEmail) throw new Error("Collaborator email is required.");
+
       if (isConfigured) {
-        const { data, error } = await supabase
-          .from("document_shares")
-          .insert([{ document_id: documentId, shared_with_email: email, role }])
-          .select()
-          .single();
-        if (error) throw error;
-        return data;
+        if (!currentUser?.id) {
+          throw normalizeApiError({ status: 401, message: "Unauthorized" });
+        }
+        try {
+          const { data, error } = await supabase
+            .from("document_shares")
+            .upsert(
+              [{ document_id: documentId, shared_with_email: normalizedEmail, role }],
+              { onConflict: "document_id,shared_with_email" }
+            )
+            .select()
+            .single();
+          if (error) throw error;
+          return data;
+        } catch (err) {
+          throw normalizeApiError(err, "Failed to share document.");
+        }
       }
 
       await delay(30);
@@ -602,7 +793,7 @@ export const api = {
       const existing = shares.find(
         (s) =>
           String(s.document_id) === String(documentId) &&
-          s.shared_with_email.toLowerCase() === email.toLowerCase()
+          s.shared_with_email.toLowerCase() === normalizedEmail
       );
       if (existing) {
         existing.role = role;
@@ -610,7 +801,7 @@ export const api = {
         shares.push({
           id: "sh_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           document_id: documentId,
-          shared_with_email: email.toLowerCase(),
+          shared_with_email: normalizedEmail,
           role,
           created_at: new Date().toISOString(),
         });
@@ -619,15 +810,23 @@ export const api = {
       return true;
     },
 
-    async remove(documentId, email) {
+    async remove(documentId, email, currentUser) {
+      const normalizedEmail = String(email || "").trim().toLowerCase();
       if (isConfigured) {
-        const { error } = await supabase
-          .from("document_shares")
-          .delete()
-          .eq("document_id", documentId)
-          .eq("shared_with_email", email);
-        if (error) throw error;
-        return true;
+        if (!currentUser?.id) {
+          throw normalizeApiError({ status: 401, message: "Unauthorized" });
+        }
+        try {
+          const { error } = await supabase
+            .from("document_shares")
+            .delete()
+            .eq("document_id", documentId)
+            .eq("shared_with_email", normalizedEmail);
+          if (error) throw error;
+          return true;
+        } catch (err) {
+          throw normalizeApiError(err, "Could not remove collaborator.");
+        }
       }
 
       await delay(20);
@@ -636,7 +835,7 @@ export const api = {
         (s) =>
           !(
             String(s.document_id) === String(documentId) &&
-            s.shared_with_email.toLowerCase() === email.toLowerCase()
+            s.shared_with_email.toLowerCase() === normalizedEmail
           )
       );
       setItem(STORAGE_KEY_SHARES, updated);
@@ -648,15 +847,22 @@ export const api = {
   // VERSION HISTORY & SNAPSHOT RESTORE
   // ----------------------------------------------------------------------------
   versions: {
-    async list(documentId) {
+    async list(documentId, currentUser) {
       if (isConfigured) {
-        const { data, error } = await supabase
-          .from("document_versions")
-          .select("*")
-          .eq("document_id", documentId)
-          .order("created_at", { ascending: false });
-        if (error) throw error;
-        return data || [];
+        if (!currentUser?.id) {
+          throw normalizeApiError({ status: 401, message: "Unauthorized" });
+        }
+        try {
+          const { data, error } = await supabase
+            .from("document_versions")
+            .select("*")
+            .eq("document_id", documentId)
+            .order("created_at", { ascending: false });
+          if (error) throw error;
+          return data || [];
+        } catch (err) {
+          throw normalizeApiError(err, "Could not load version history.");
+        }
       }
 
       await delay(20);
@@ -667,6 +873,10 @@ export const api = {
     },
 
     async createSnapshot(documentId, title, content, currentUser) {
+      if (isConfigured && !currentUser?.id) {
+        throw normalizeApiError({ status: 401, message: "Unauthorized" });
+      }
+
       const version = {
         document_id: documentId,
         title,
@@ -676,13 +886,17 @@ export const api = {
       };
 
       if (isConfigured) {
-        const { data, error } = await supabase
-          .from("document_versions")
-          .insert([version])
-          .select()
-          .single();
-        if (error) throw error;
-        return data;
+        try {
+          const { data, error } = await supabase
+            .from("document_versions")
+            .insert([version])
+            .select()
+            .single();
+          if (error) throw error;
+          return data;
+        } catch (err) {
+          throw normalizeApiError(err, "Failed to create version snapshot.");
+        }
       }
 
       await delay(20);

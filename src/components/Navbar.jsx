@@ -1,38 +1,42 @@
+import { memo, useCallback, useMemo } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "../hooks/useTheme";
 import DropdownMenu from "./DropdownMenu";
 import { useNavigate } from "react-router-dom";
 
-export default function Navbar({ onToggleSidebar, title }) {
+function Navbar({ onToggleSidebar, title }) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme, resolvedTheme } = useTheme();
   const navigate = useNavigate();
 
-  async function handleLogout() {
+  const handleLogout = useCallback(async () => {
     await logout();
     navigate("/login");
-  }
+  }, [logout, navigate]);
 
   const initial = user?.name ? user.name[0].toUpperCase() : user?.email ? user.email[0].toUpperCase() : "U";
 
-  const userMenuItems = [
-    {
-      label: `${user?.name || "User"} (${user?.email || ""})`,
-      disabled: true,
-    },
-    { divider: true },
-    {
-      label: "Account Settings",
-      icon: "⚙️",
-      onClick: () => navigate("/settings"),
-    },
-    {
-      label: "Log out",
-      icon: "🚪",
-      danger: true,
-      onClick: handleLogout,
-    },
-  ];
+  const userMenuItems = useMemo(
+    () => [
+      {
+        label: `${user?.name || "User"} (${user?.email || ""})`,
+        disabled: true,
+      },
+      { divider: true },
+      {
+        label: "Account Settings",
+        icon: "⚙️",
+        onClick: () => navigate("/settings"),
+      },
+      {
+        label: "Log out",
+        icon: "🚪",
+        danger: true,
+        onClick: handleLogout,
+      },
+    ],
+    [user?.name, user?.email, navigate, handleLogout]
+  );
 
   return (
     <header className="dash-navbar">
@@ -67,10 +71,10 @@ export default function Navbar({ onToggleSidebar, title }) {
         {/* User Profile & Dropdown */}
         <DropdownMenu
           trigger={
-            <div className="avatar-trigger-btn" aria-label="User account menu">
+            <button type="button" className="avatar-trigger-btn" aria-label="User account menu">
               <span className="user-name user-name-hide-mobile">{user?.name || "Account"}</span>
               <div className="avatar">{initial}</div>
-            </div>
+            </button>
           }
           items={userMenuItems}
           align="right"
@@ -79,3 +83,5 @@ export default function Navbar({ onToggleSidebar, title }) {
     </header>
   );
 }
+
+export default memo(Navbar);

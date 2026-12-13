@@ -19,6 +19,7 @@ export default function VersionHistoryModal({
   const [selectedVersion, setSelectedVersion] = useState(null);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     if (!isOpen || !documentId) return;
@@ -26,8 +27,9 @@ export default function VersionHistoryModal({
 
     async function loadVersions() {
       setLoading(true);
+      setLoadError("");
       try {
-        const list = await api.versions.list(documentId);
+        const list = await api.versions.list(documentId, user);
         if (mounted) {
           setVersions(list);
           if (list.length > 0) {
@@ -36,6 +38,7 @@ export default function VersionHistoryModal({
         }
       } catch (err) {
         console.error("Failed to load versions:", err);
+        if (mounted) setLoadError(err?.message || "Could not load version history.");
       } finally {
         if (mounted) setLoading(false);
       }
@@ -45,7 +48,24 @@ export default function VersionHistoryModal({
     return () => {
       mounted = false;
     };
-  }, [isOpen, documentId]);
+  }, [isOpen, documentId, user]);
+
+  async function handleRetryVersions() {
+    if (!documentId || loading) return;
+    setLoading(true);
+    setLoadError("");
+    try {
+      const list = await api.versions.list(documentId, user);
+      setVersions(list);
+      if (list.length > 0) {
+        setSelectedVersion(list[0]);
+      }
+    } catch (err) {
+      setLoadError(err?.message || "Could not load version history.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleCreateSnapshot() {
     setCreating(true);
@@ -110,7 +130,14 @@ export default function VersionHistoryModal({
       <div className="version-modal-layout">
         {/* Left column: version timeline */}
         <div className="version-list-pane">
-          {loading ? (
+          {loadError ? (
+            <div className="error-banner" role="alert" style={{ margin: "8px" }}>
+              <span>⚠ {loadError}</span>
+              <button type="button" className="btn-ghost" onClick={handleRetryVersions} disabled={loading}>
+                {loading ? "Retrying..." : "Retry"}
+              </button>
+            </div>
+          ) : loading ? (
             <p style={{ padding: "12px", color: "var(--ink-soft)" }}>Loading snapshots...</p>
           ) : versions.length === 0 ? (
             <p style={{ padding: "12px", color: "var(--ink-soft)", fontSize: "13px" }}>
@@ -124,6 +151,12 @@ export default function VersionHistoryModal({
                   selectedVersion?.id === ver.id ? "active" : ""
                 }`}
                 onClick={() => setSelectedVersion(ver)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedVersion(ver);
+                  }
+                }}
                 role="button"
                 tabIndex={0}
               >

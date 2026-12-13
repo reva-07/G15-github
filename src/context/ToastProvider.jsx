@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { ToastContext } from "./ToastContext";
 
 export function ToastProvider({ children }) {
@@ -26,8 +26,13 @@ export function ToastProvider({ children }) {
     [removeToast]
   );
 
+  const value = useMemo(
+    () => ({ addToast, removeToast, toasts }),
+    [addToast, removeToast, toasts]
+  );
+
   return (
-    <ToastContext.Provider value={{ addToast, removeToast, toasts }}>
+    <ToastContext.Provider value={value}>
       {children}
       <div className="toast-container" role="region" aria-label="Notifications" aria-live="polite">
         {toasts.map((toast) => (

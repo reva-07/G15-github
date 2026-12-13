@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, Link, useLocation } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
@@ -15,8 +15,14 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const from = location.state?.from?.pathname || "/dashboard";
+  const from = location.state?.from
+    ? `${location.state.from.pathname}${location.state.from.search || ""}`
+    : "/dashboard";
   const modeInfo = api.getMode();
+
+  useEffect(() => {
+    clearError();
+  }, [clearError]);
 
   function validate() {
     const newErrors = {};
@@ -43,12 +49,14 @@ export default function Login() {
     if (Object.keys(validationErrors).length > 0) return;
 
     setSubmitting(true);
-    const result = await login(email.trim(), password);
-    setSubmitting(false);
-
-    if (result.success) {
-      addToast(`Welcome back, ${result.user?.name || "writer"}!`, "success");
-      navigate(from, { replace: true });
+    try {
+      const result = await login(email.trim(), password);
+      if (result.success) {
+        addToast(`Welcome back, ${result.user?.name || "writer"}!`, "success");
+        navigate(from, { replace: true });
+      }
+    } finally {
+      setSubmitting(false);
     }
   }
 

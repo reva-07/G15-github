@@ -4,7 +4,6 @@ import Toolbar from "../components/Toolbar";
 import ShareDocModal from "../components/ShareDocModal";
 import VersionHistoryModal from "../components/VersionHistoryModal";
 import { countWordsAndChars, normalizeUrl } from "../utils/documentUtils";
-import { getItem } from "../utils/Storage";
 import { api } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
@@ -21,24 +20,14 @@ export default function Editor() {
   const words = useDocumentStore((state) => state.wordCount);
   const chars = useDocumentStore((state) => state.charCount);
 
-  // Synchronous cache lookup so paper mounts immediately without blank screens
-  const [doc, setDoc] = useState(() => {
-    try {
-      const docs = getItem("gdocs_documents", null) || getItem("documents", null);
-      if (Array.isArray(docs)) {
-        return docs.find((d) => String(d.id) === String(id)) || null;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [title, setTitle] = useState(() => doc?.title || "Untitled document");
-  const [content, setContent] = useState(() => doc?.content || "");
-  const [loading, setLoading] = useState(() => !doc);
+  const [doc, setDoc] = useState(null);
+  const [title, setTitle] = useState("Untitled document");
+  const [content, setContent] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [retryingLoad, setRetryingLoad] = useState(false);
   const [error, setError] = useState(null);
-  const [isStarred, setIsStarred] = useState(() => Boolean(doc?.is_starred));
+  const [isStarred, setIsStarred] = useState(false);
+  const [restoringTrash, setRestoringTrash] = useState(false);
 
   // Modals state
   const [isShareOpen, setIsShareOpen] = useState(false);
@@ -48,6 +37,15 @@ export default function Editor() {
   const editorRef = useRef(null);
   const initializedDocIdRef = useRef(null);
   const saveSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const isFetchingDocRef = useRef(false);
+
+  // Reset Zustand editor store when leaving the editor
+  useEffect(() => {
+    return () => {
+      useDocumentStore.getState().resetStore();
+    };
+  }, []);
 
   // Initialize paper innerHTML as soon as editorRef is attached and doc is loaded
   useEffect(() => {
@@ -58,19 +56,23 @@ export default function Editor() {
     }
   }, [doc]);
 
-  // Asynchronously verify document or load from cloud backend
+  // Asynchronously load document through the unified API layer
   useEffect(() => {
+    if (!id || !user) return;
     let mounted = true;
+    const seq = ++loadSeqRef.current;
 
     async function loadDoc() {
+      isFetchingDocRef.current = true;
       try {
         const data = await api.documents.getById(id, user);
-        if (!mounted) return;
+        if (!mounted || seq !== loadSeqRef.current) return;
         setDoc(data);
         setTitle(data.title || "Untitled document");
         setContent(data.content || "");
         setIsStarred(Boolean(data.is_starred));
-        useDocumentStore.getState().markSaved(data.updated_at);
+        setError(null);
+        useDocumentStore.getState().setActiveDocument(data);
 
         const { words: w, chars: c } = countWordsAndChars(data.content || "");
         useDocumentStore.getState().setCounts(w, c);
@@ -80,28 +82,57 @@ export default function Editor() {
           initializedDocIdRef.current = data.id;
         }
       } catch (err) {
-        if (!mounted) return;
+        if (!mounted || seq !== loadSeqRef.current) return;
         console.error("Error loading document:", err);
         setError(err?.message || "Document not found or access denied.");
       } finally {
-        if (mounted) {
+        if (seq === loadSeqRef.current) {
+          isFetchingDocRef.current = false;
+        }
+        if (mounted && seq === loadSeqRef.current) {
           setLoading(false);
         }
       }
     }
 
-    if (id && (!doc || String(doc.id) !== String(id))) {
-      loadDoc();
-    } else if (doc) {
-      useDocumentStore.getState().markSaved(doc.updated_at);
-      const { words: w, chars: c } = countWordsAndChars(doc.content || "");
-      useDocumentStore.getState().setCounts(w, c);
-    }
+    loadDoc();
 
     return () => {
       mounted = false;
     };
-  }, [id, user, doc]);
+  }, [id, user]);
+
+  async function handleRetryLoad() {
+    if (!id || !user || isFetchingDocRef.current) return;
+    const seq = ++loadSeqRef.current;
+    isFetchingDocRef.current = true;
+    setRetryingLoad(true);
+    setLoading(true);
+    setError(null);
+
+    try {
+      const data = await api.documents.getById(id, user);
+      if (seq !== loadSeqRef.current) return;
+      setDoc(data);
+      setTitle(data.title || "Untitled document");
+      setContent(data.content || "");
+      setIsStarred(Boolean(data.is_starred));
+      useDocumentStore.getState().setActiveDocument(data);
+
+      const { words: w, chars: c } = countWordsAndChars(data.content || "");
+      useDocumentStore.getState().setCounts(w, c);
+    } catch (err) {
+      if (seq !== loadSeqRef.current) return;
+      console.error("Retry loading document failed:", err);
+      setError(err?.message || "Document not found or access denied.");
+    } finally {
+      if (seq === loadSeqRef.current) {
+        isFetchingDocRef.current = false;
+        setRetryingLoad(false);
+        setLoading(false);
+      }
+    }
+  }
 
   // Persist save to API with concurrency guard
   const persistChanges = useCallback(
@@ -143,8 +174,8 @@ export default function Editor() {
     return () => clearTimeout(timer);
   }, [title, content, doc, loading, persistChanges]);
 
-  // Content change handler for contentEditable
-  function handleContentChange() {
+  // Content change handler for contentEditable (memoized so Toolbar does not re-render on every keystroke)
+  const handleContentChange = useCallback(() => {
     if (!editorRef.current) return;
     const newHtml = editorRef.current.innerHTML;
     setContent(newHtml);
@@ -152,7 +183,7 @@ export default function Editor() {
 
     const { words: w, chars: c } = countWordsAndChars(newHtml);
     useDocumentStore.getState().setCounts(w, c);
-  }
+  }, []);
 
   function handlePaperClick(e) {
     const anchor = e.target.closest("a");
@@ -181,23 +212,28 @@ export default function Editor() {
     try {
       await api.documents.toggleStar(id, nextStarred, user);
       addToast(nextStarred ? "Starred document" : "Removed star", "info");
-    } catch {
+    } catch (err) {
       setIsStarred(!nextStarred);
-      addToast("Failed to star document", "error");
+      addToast(err?.message || "Failed to star document", "error");
     }
   }
 
   function handleManualRetry() {
+    if (saveStatus === "saving") return;
     persistChanges(title, content);
   }
 
   async function handleRestoreFromTrash() {
+    if (restoringTrash) return;
+    setRestoringTrash(true);
     try {
       await api.documents.toggleTrash(id, false, user);
       setDoc((prev) => (prev ? { ...prev, is_trashed: false } : prev));
       addToast("Document restored to your library", "success");
-    } catch {
-      addToast("Failed to restore document", "error");
+    } catch (err) {
+      addToast(err?.message || "Failed to restore document", "error");
+    } finally {
+      setRestoringTrash(false);
     }
   }
 
@@ -224,12 +260,22 @@ export default function Editor() {
   if (error && !doc) {
     return (
       <div className="editor-error-screen">
-        <div className="empty-state">
+        <div className="empty-state" role="alert">
           <h3>Document Unavailable</h3>
           <p>{error || "This document could not be found or you do not have permission to view it."}</p>
-          <button className="btn-primary" onClick={() => navigate("/dashboard")}>
-            ← Return to Dashboard
-          </button>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn-clay"
+              onClick={handleRetryLoad}
+              disabled={retryingLoad}
+            >
+              {retryingLoad ? "Retrying..." : "Retry"}
+            </button>
+            <button type="button" className="btn-primary" onClick={() => navigate("/dashboard")}>
+              ← Return to Dashboard
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -374,3 +420,19 @@ export default function Editor() {
     </div>
   );
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

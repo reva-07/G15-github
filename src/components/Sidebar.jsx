@@ -1,49 +1,53 @@
+import { memo, useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 
-export default function Sidebar({ isOpen, onClose, onOpenCreateModal }) {
+function Sidebar({ isOpen, onClose, onOpenCreateModal }) {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const filterParam = searchParams.get("filter");
 
-  const navItems = [
-    {
-      to: "/dashboard",
-      label: "All Documents",
-      icon: "📑",
-      exact: true,
-      active: location.pathname === "/dashboard" && !filterParam,
-    },
-    {
-      to: "/my-documents",
-      label: "My Documents",
-      icon: "👤",
-      active: location.pathname === "/my-documents",
-    },
-    {
-      to: "/shared",
-      label: "Shared with Me",
-      icon: "👥",
-      active: location.pathname === "/shared",
-    },
-    {
-      to: "/dashboard?filter=starred",
-      label: "Starred",
-      icon: "⭐",
-      active: location.pathname === "/dashboard" && filterParam === "starred",
-    },
-    {
-      to: "/trash",
-      label: "Trash",
-      icon: "🗑️",
-      active: location.pathname === "/trash",
-    },
-    {
-      to: "/settings",
-      label: "Settings",
-      icon: "⚙️",
-      active: location.pathname === "/settings",
-    },
-  ];
+  const navItems = useMemo(
+    () => [
+      {
+        to: "/dashboard",
+        label: "All Documents",
+        icon: "📑",
+        exact: true,
+        active: location.pathname === "/dashboard" && !filterParam,
+      },
+      {
+        to: "/my-documents",
+        label: "My Documents",
+        icon: "👤",
+        active: location.pathname === "/my-documents",
+      },
+      {
+        to: "/shared",
+        label: "Shared with Me",
+        icon: "👥",
+        active: location.pathname === "/shared",
+      },
+      {
+        to: "/dashboard?filter=starred",
+        label: "Starred",
+        icon: "⭐",
+        active: location.pathname === "/dashboard" && filterParam === "starred",
+      },
+      {
+        to: "/trash",
+        label: "Trash",
+        icon: "🗑️",
+        active: location.pathname === "/trash",
+      },
+      {
+        to: "/settings",
+        label: "Settings",
+        icon: "⚙️",
+        active: location.pathname === "/settings",
+      },
+    ],
+    [location.pathname, filterParam]
+  );
 
   return (
     <>
@@ -93,3 +97,5 @@ export default function Sidebar({ isOpen, onClose, onOpenCreateModal }) {
     </>
   );
 }
+
+export default memo(Sidebar);

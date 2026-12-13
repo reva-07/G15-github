@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { ThemeContext } from "./ThemeContext";
 
 export function ThemeProvider({ children }) {
@@ -36,12 +36,17 @@ export function ThemeProvider({ children }) {
     return () => mediaQuery.removeEventListener("change", handleChange);
   }, [theme]);
 
-  function toggleTheme() {
+  const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === "light" ? "dark" : prev === "dark" ? "system" : "light"));
-  }
+  }, []);
+
+  const value = useMemo(
+    () => ({ theme, setTheme, resolvedTheme, toggleTheme }),
+    [theme, resolvedTheme, toggleTheme]
+  );
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, resolvedTheme, toggleTheme }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

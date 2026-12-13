@@ -1,18 +1,13 @@
-import { useState } from "react";
-import Navbar from "../components/Navbar";
-import Sidebar from "../components/Sidebar";
+import { useState, useCallback, useRef } from "react";
 import SearchBar from "../components/SearchBar";
 import DocumentCard from "../components/DocumentCard";
 import EmptyState from "../components/EmptyState";
 import Pagination from "../components/Pagination";
 import ConfirmModal from "../components/ConfirmModal";
-import CreateDocModal from "../components/CreateDocModal";
 import { useDocuments } from "../hooks/useDocuments";
 import { useToast } from "../hooks/useToast";
-import { useNavigate } from "react-router-dom";
 
 export default function Trash() {
-  const navigate = useNavigate();
   const { addToast } = useToast();
   const {
     documents,
@@ -24,31 +19,47 @@ export default function Trash() {
     pageSize,
     setPageSize,
     loading,
+    retrying,
     error,
     searchTerm,
+    debouncedSearch,
+    hasActiveSearch,
     setSearchTerm,
-    createDocument,
     toggleTrash,
     deletePermanently,
     refetch,
   } = useDocuments({ view: "trash" });
 
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [permanentDeleteDoc, setPermanentDeleteDoc] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const restoringRef = useRef(false);
 
-  async function handleRestore(id) {
-    try {
-      await toggleTrash(id, false);
-      addToast("Document restored to your library", "success");
-    } catch {
-      addToast("Failed to restore document", "error");
-    }
-  }
+  const handleRestore = useCallback(
+    async (id) => {
+      if (restoringRef.current) return;
+      restoringRef.current = true;
+      try {
+        await toggleTrash(id, false);
+        addToast("Document restored to your library", "success");
+      } catch (err) {
+        addToast(err?.message || "Failed to restore document", "error");
+      } finally {
+        restoringRef.current = false;
+      }
+    },
+    [toggleTrash, addToast]
+  );
+
+  const handleRequestPermanentDelete = useCallback(
+    (docId) => {
+      const target = documents.find((d) => d.id === docId);
+      if (target) setPermanentDeleteDoc(target);
+    },
+    [documents]
+  );
 
   async function handleConfirmPermanentDelete() {
-    if (!permanentDeleteDoc) return;
+    if (!permanentDeleteDoc || isProcessing) return;
     setIsProcessing(true);
     try {
       await deletePermanently(permanentDeleteDoc.id);
@@ -61,107 +72,77 @@ export default function Trash() {
     }
   }
 
-  async function handleCreate(templateData) {
-    setIsProcessing(true);
-    try {
-      const created = await createDocument(templateData);
-      setIsCreateOpen(false);
-      navigate(`/documents/${created.id}`);
-    } catch {
-      addToast("Failed to create document", "error");
-    } finally {
-      setIsProcessing(false);
-    }
-  }
-
   return (
-    <div className="app-shell">
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        onOpenCreateModal={() => setIsCreateOpen(true)}
-      />
+    <>
+      <div className="dash-toolbar">
+        <div>
+          <h1 className="dash-page-heading">Trash</h1>
+          <p className="dash-page-sub">
+            Items in trash can be restored or deleted permanently.
+          </p>
+        </div>
 
-      <div className="app-main">
-        <Navbar
-          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
-          title="Trash"
-        />
-
-        <main className="dash-body">
-          <div className="dash-toolbar">
-            <div>
-              <h1 className="dash-page-heading">Trash</h1>
-              <p className="dash-page-sub">
-                Items in trash can be restored or deleted permanently.
-              </p>
-            </div>
-
-            <div className="toolbar-actions">
-              <SearchBar value={searchTerm} onChange={setSearchTerm} />
-            </div>
-          </div>
-
-          {error && (
-            <div className="error-banner" role="alert">
-              <span>⚠ {error}</span>
-              <button className="btn-ghost" onClick={refetch}>
-                Retry
-              </button>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="doc-grid-skeleton" aria-busy="true">
-              {[1, 2, 3].map((n) => (
-                <div key={n} className="skeleton-card" />
-              ))}
-            </div>
-          ) : allDocuments.length === 0 ? (
-            <EmptyState
-              title="Trash is empty"
-              message="Documents you delete will show up here before permanent removal."
-            />
-          ) : documents.length === 0 ? (
-            <EmptyState
-              title="No matching trashed documents"
-              message={`No trashed documents match "${searchTerm}".`}
-              actionLabel="Clear Search"
-              onAction={() => setSearchTerm("")}
-            />
-          ) : (
-            <>
-              <div className="doc-grid">
-                {documents.map((doc) => (
-                  <DocumentCard
-                    key={doc.id}
-                    document={doc}
-                    isTrashView={true}
-                    onRestore={handleRestore}
-                    onDelete={() => setPermanentDeleteDoc(doc)}
-                  />
-                ))}
-              </div>
-
-              <Pagination
-                currentPage={currentPage}
-                totalPages={totalPages}
-                totalItems={totalItems}
-                pageSize={pageSize}
-                onPageChange={setCurrentPage}
-                onPageSizeChange={setPageSize}
-              />
-            </>
-          )}
-        </main>
+        <div className="toolbar-actions">
+          <SearchBar value={searchTerm} onChange={setSearchTerm} />
+        </div>
       </div>
 
-      <CreateDocModal
-        isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        onCreate={handleCreate}
-        isCreating={isProcessing}
-      />
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>⚠ {error}</span>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={refetch}
+            disabled={loading || retrying}
+          >
+            {retrying ? "Retrying..." : "Retry"}
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="doc-grid-skeleton" aria-busy="true">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="skeleton-card" />
+          ))}
+        </div>
+      ) : error ? null : allDocuments.length === 0 && !hasActiveSearch ? (
+        <EmptyState
+          title="Trash is empty"
+          message="Documents you delete will show up here before permanent removal."
+        />
+      ) : documents.length === 0 ? (
+        <EmptyState
+          title="No matching trashed documents"
+          message={`No trashed documents match "${debouncedSearch || searchTerm}".`}
+          actionLabel="Clear Search"
+          onAction={() => setSearchTerm("")}
+        />
+      ) : (
+        <>
+          <div className="doc-grid">
+            {documents.map((doc) => (
+              <DocumentCard
+                key={doc.id}
+                document={doc}
+                isTrashView={true}
+                onRestore={handleRestore}
+                onDelete={handleRequestPermanentDelete}
+              />
+            ))}
+          </div>
+
+          <Pagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalItems={totalItems}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={setPageSize}
+          />
+        </>
+      )}
 
       <ConfirmModal
         isOpen={Boolean(permanentDeleteDoc)}
@@ -173,6 +154,6 @@ export default function Trash() {
         confirmVariant="danger"
         isProcessing={isProcessing}
       />
-    </div>
+    </>
   );
 }
