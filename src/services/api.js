@@ -28,7 +28,7 @@ export const api = {
       mode: isConfigured ? "supabase" : "local_database",
       status: isConfigured
         ? "Connected to Supabase PostgreSQL Cloud"
-        : "",
+        : "Local Database Mode (localStorage fallback)",
     };
   },
 
