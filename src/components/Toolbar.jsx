@@ -1,16 +1,24 @@
-import { memo, useState, useRef } from "react";
+import { memo, useState, useRef, useContext, useCallback } from "react";
 import Modal from "./Modal";
 import InputField from "./InputField";
+import DictionaryModal from "./DictionaryModal";
+import { ToastContext } from "../context/ToastContext";
+import { extractSelectedWord } from "../services/dictionaryService";
 import { normalizeUrl } from "../utils/documentUtils";
 
 function Toolbar({ editorRef, onContentChange }) {
+  const toastCtx = useContext(ToastContext);
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
   const [isEditingExisting, setIsEditingExisting] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkText, setLinkText] = useState("");
   const [urlError, setUrlError] = useState("");
 
+  const [isDictionaryOpen, setIsDictionaryOpen] = useState(false);
+  const [dictionaryWord, setDictionaryWord] = useState("");
+
   const savedRangeRef = useRef(null);
+  const savedDictRangeRef = useRef(null);
   const existingAnchorRef = useRef(null);
 
   function applyFormat(command, value = null) {
@@ -135,6 +143,49 @@ function Toolbar({ editorRef, onContentChange }) {
     }
   }
 
+  function handleOpenDictionary() {
+    const sel = window.getSelection();
+    let selectedWord = "";
+    let rangeToSave = null;
+
+    if (sel && sel.rangeCount > 0 && editorRef.current) {
+      const range = sel.getRangeAt(0);
+      if (editorRef.current.contains(range.commonAncestorContainer) && !range.collapsed) {
+        rangeToSave = range.cloneRange();
+        selectedWord = extractSelectedWord(range.toString());
+      }
+    }
+
+    if (!selectedWord) {
+      if (toastCtx?.addToast) {
+        toastCtx.addToast("Please select a word in the document first.", "info");
+      } else {
+        setDictionaryWord("");
+        setIsDictionaryOpen(true);
+      }
+      return;
+    }
+
+    savedDictRangeRef.current = rangeToSave;
+    setDictionaryWord(selectedWord);
+    setIsDictionaryOpen(true);
+  }
+
+  const handleCloseDictionary = useCallback(() => {
+    setIsDictionaryOpen(false);
+    if (editorRef.current && savedDictRangeRef.current) {
+      const range = savedDictRangeRef.current;
+      if (editorRef.current.contains(range.commonAncestorContainer)) {
+        editorRef.current.focus();
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    }
+  }, [editorRef]);
+
   return (
     <>
       <div
@@ -247,6 +298,20 @@ function Toolbar({ editorRef, onContentChange }) {
             ↷
           </button>
         </div>
+
+        {/* Dictionary */}
+        <div className="tb-group">
+          <button
+            type="button"
+            className="tb-btn"
+            aria-label="Dictionary"
+            title="Dictionary (Look up selected word)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleOpenDictionary}
+          >
+            📖
+          </button>
+        </div>
       </div>
 
       {/* Link Input Modal Dialog */}
@@ -314,6 +379,12 @@ function Toolbar({ editorRef, onContentChange }) {
           </div>
         </form>
       </Modal>
+
+      <DictionaryModal
+        isOpen={isDictionaryOpen}
+        onClose={handleCloseDictionary}
+        word={dictionaryWord}
+      />
     </>
   );
 }

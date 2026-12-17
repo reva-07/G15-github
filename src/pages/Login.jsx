@@ -4,6 +4,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import InputField from "../components/InputField";
 import { api } from "../services/api";
+import { isValidEmail, normalizeEmail } from "../utils/authUtils";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -26,9 +27,10 @@ export default function Login() {
 
   function validate() {
     const newErrors = {};
-    if (!email.trim()) {
+    const normalizedEmail = normalizeEmail(email);
+    if (!normalizedEmail) {
       newErrors.email = "Email is required.";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    } else if (!isValidEmail(normalizedEmail)) {
       newErrors.email = "Please enter a valid email address.";
     }
 
@@ -50,7 +52,7 @@ export default function Login() {
 
     setSubmitting(true);
     try {
-      const result = await login(email.trim(), password);
+      const result = await login(normalizeEmail(email), password);
       if (result.success) {
         addToast(`Welcome back, ${result.user?.name || "writer"}!`, "success");
         navigate(from, { replace: true });

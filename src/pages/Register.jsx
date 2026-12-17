@@ -4,6 +4,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useToast } from "../hooks/useToast";
 import InputField from "../components/InputField";
 import { api } from "../services/api";
+import { isValidEmail, normalizeEmail } from "../utils/authUtils";
 
 export default function Register() {
   const [name, setName] = useState("");
@@ -23,13 +24,14 @@ export default function Register() {
 
   function validate() {
     const newErrors = {};
+    const normalizedEmail = normalizeEmail(email);
     if (!name.trim()) {
       newErrors.name = "Full name is required.";
     }
 
-    if (!email.trim()) {
+    if (!normalizedEmail) {
       newErrors.email = "Email is required.";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    } else if (!isValidEmail(normalizedEmail)) {
       newErrors.email = "Please enter a valid email address.";
     }
 
@@ -58,7 +60,7 @@ export default function Register() {
 
     setSubmitting(true);
     try {
-      const result = await register(email.trim(), password, name.trim());
+      const result = await register(normalizeEmail(email), password, name.trim());
       if (result.success) {
         if (result.requiresEmailConfirmation) {
           addToast(

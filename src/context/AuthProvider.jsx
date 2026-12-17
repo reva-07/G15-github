@@ -91,7 +91,7 @@ export function AuthProvider({ children }) {
     dispatch({ type: "SET_LOADING", payload: true });
     try {
       const result = await api.auth.register({ email, password, name });
-      if (result.user) {
+      if (result.user && !result.requiresEmailConfirmation) {
         dispatch({ type: "SET_SESSION", payload: result.user });
       } else {
         dispatch({ type: "SET_LOADING", payload: false });
