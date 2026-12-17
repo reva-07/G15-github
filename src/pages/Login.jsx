@@ -149,10 +149,7 @@ export default function Login() {
             Don't have an account? <Link to="/register">Create one here</Link>
           </p>
 
-          <div className="auth-backend-status">
-            <span className={`status-dot ${modeInfo.isCloud ? "cloud" : "local"}`} />
-            <span>{modeInfo.status}</span>
-          </div>
+
         </div>
       </div>
 
